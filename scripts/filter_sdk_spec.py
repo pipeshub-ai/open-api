@@ -76,14 +76,23 @@ def _is_success(status: Any) -> bool:
 
 
 def _resolve_response(spec: dict, response: Any) -> Any:
-    """Follow a `#/components/responses/...` $ref; return anything else as is."""
-    if isinstance(response, dict) and isinstance(response.get("$ref"), str):
-        prefix = "#/components/responses/"
+    """Follow `#/components/responses/...` $refs to the response they end at.
+
+    A response component may itself be a $ref to another one, so the chain is followed to its
+    end. A cycle, or a $ref to anything else, stops at that $ref, which is returned as is.
+    """
+    prefix = "#/components/responses/"
+    components = (spec.get("components") or {}).get("responses") or {}
+    seen: set[str] = set()
+    while isinstance(response, dict) and isinstance(response.get("$ref"), str):
         ref = response["$ref"]
-        if ref.startswith(prefix):
-            target = ((spec.get("components") or {}).get("responses") or {}).get(ref[len(prefix) :])
-            if isinstance(target, dict):
-                return target
+        if not ref.startswith(prefix) or ref in seen:
+            break
+        seen.add(ref)
+        target = components.get(ref[len(prefix) :])
+        if not isinstance(target, dict):
+            break
+        response = target
     return response
 
 
