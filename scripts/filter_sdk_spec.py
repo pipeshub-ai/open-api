@@ -9,10 +9,14 @@ Rules:
     headers, examples, links, callbacks) via transitive `$ref` closure.
   * Remove top-level tags no remaining operation references.
   * Strip the `x-pipeshub-sdk` marker from the output.
+  * Strip `Set-Cookie` from every response, and all headers from error (non-2xx)
+    responses, so they do not change what an SDK method returns (see
+    `strip_cookie_headers` and `strip_error_response_headers`).
 """
 from __future__ import annotations
 
 import argparse
+import copy
 import sys
 from typing import Any
 
@@ -29,6 +33,17 @@ COMPONENT_GROUPS = (
     "examples",
     "links",
     "callbacks",
+)
+
+# Operations whose error-response headers were already in the released SDKs (v2.0.x), so their
+# methods already return a { headers, result } wrapper. They keep those headers: removing them
+# would change the return type of a released method. Remove an entry only in a major release.
+KEEP_ERROR_HEADERS = frozenset(
+    {
+        "oauthUserInfo",
+        "getKnowledgeHubRootNodes",
+        "getKnowledgeHubChildNodes",
+    }
 )
 
 
@@ -54,6 +69,108 @@ def filter_operations(spec: dict) -> tuple[int, int]:
         if not any(k.lower() in HTTP_METHODS for k in path_item):
             del paths[path]
     return kept, dropped
+
+
+def _is_success(status: Any) -> bool:
+    return str(status).startswith("2")
+
+
+def _resolve_response(spec: dict, response: Any) -> Any:
+    """Follow `#/components/responses/...` $refs to the response they end at.
+
+    A response component may itself be a $ref to another one, so the chain is followed to its
+    end. A cycle, or a $ref to anything else, stops at that $ref, which is returned as is.
+    """
+    prefix = "#/components/responses/"
+    components = (spec.get("components") or {}).get("responses") or {}
+    seen: set[str] = set()
+    while isinstance(response, dict) and isinstance(response.get("$ref"), str):
+        ref = response["$ref"]
+        if not ref.startswith(prefix) or ref in seen:
+            break
+        seen.add(ref)
+        target = components.get(ref[len(prefix) :])
+        if not isinstance(target, dict):
+            break
+        response = target
+    return response
+
+
+def _operations(spec: dict):
+    """Yield every operation object under `paths`."""
+    for path_item in (spec.get("paths") or {}).values():
+        if not isinstance(path_item, dict):
+            continue
+        for method, op in path_item.items():
+            if method.lower() in HTTP_METHODS and isinstance(op, dict):
+                yield op
+
+
+def _drop_headers(spec: dict, responses: dict, status: Any, drop) -> bool:
+    """Remove the headers `drop(name)` selects from one response. Returns True if any went.
+
+    A $ref'd response is replaced by an inline copy; the shared component is left as it is.
+    """
+    resolved = _resolve_response(spec, responses[status])
+    headers = resolved.get("headers") if isinstance(resolved, dict) else None
+    if not isinstance(headers, dict) or not any(drop(name) for name in headers):
+        return False
+    inline = copy.deepcopy(resolved)
+    kept = {name: h for name, h in headers.items() if not drop(name)}
+    if kept:
+        inline["headers"] = copy.deepcopy(kept)
+    else:
+        del inline["headers"]
+    responses[status] = inline
+    return True
+
+
+def strip_cookie_headers(spec: dict) -> int:
+    """Drop `Set-Cookie` from every response. Returns how many responses changed.
+
+    A cookie is the browser session's transport; an SDK client signs in with a bearer token
+    and keeps no cookie jar. Declared on a success response, `Set-Cookie` would still make
+    Speakeasy wrap the method's return value (see `strip_error_response_headers`), as it would
+    for refreshToken, which returned its body directly in v2.0.x.
+    """
+    changed = 0
+    for op in _operations(spec):
+        responses = op.get("responses")
+        if not isinstance(responses, dict):
+            continue
+        for status in list(responses):
+            if _drop_headers(spec, responses, status, lambda name: name.lower() == "set-cookie"):
+                changed += 1
+    return changed
+
+
+def strip_error_response_headers(spec: dict) -> int:
+    """Drop the headers of error (non-2xx) responses. Returns how many responses changed.
+
+    Speakeasy turns a method's return value into a { headers, result } wrapper when any of the
+    operation's responses, an error response included, declares a header. A `Retry-After` on a
+    503 then changes the return type of a method that never returns that 503's body, and breaks
+    callers and the hand-written integrations in the SDK repos. An error response is raised as
+    an exception, which still carries the raw HTTP response and its headers.
+
+    Skipped: operations whose success response declares headers (they return the wrapper
+    anyway) and the operations in KEEP_ERROR_HEADERS. A $ref'd response that declares headers
+    is replaced by an inline copy without them; the shared component is left as it is.
+    """
+    changed = 0
+    for op in _operations(spec):
+        responses = op.get("responses")
+        if not isinstance(responses, dict) or op.get("operationId") in KEEP_ERROR_HEADERS:
+            continue
+        if any(
+            _is_success(status) and (_resolve_response(spec, r) or {}).get("headers")
+            for status, r in responses.items()
+        ):
+            continue
+        for status in list(responses):
+            if not _is_success(status) and _drop_headers(spec, responses, status, lambda _: True):
+                changed += 1
+    return changed
 
 
 def _collect_refs(node: Any, refs: set[str]) -> None:
@@ -163,6 +280,8 @@ def main() -> int:
         return 1
 
     kept, dropped = filter_operations(spec)
+    cookies_stripped = strip_cookie_headers(spec)
+    headers_stripped = strip_error_response_headers(spec)
     components_removed = prune_components(spec, used_components(spec))
     tags_removed = prune_tags(spec)
 
@@ -179,7 +298,8 @@ def main() -> int:
 
     print(
         f"filter_sdk_spec: kept={kept} dropped={dropped} "
-        f"components_removed={components_removed} tags_removed={tags_removed}",
+        f"components_removed={components_removed} tags_removed={tags_removed} "
+        f"cookie_headers_stripped={cookies_stripped} error_headers_stripped={headers_stripped}",
         file=sys.stderr,
     )
     if kept == 0:
