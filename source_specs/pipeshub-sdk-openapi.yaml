@@ -13033,7 +13033,7 @@ components:
       properties:
         key:
           type: string
-          description: The filter's name, the same as its key in the map
+          description: The filter's name. Leave it out, or set it to the filter's key in the map; when set, it is the name the server reads.
         operator:
           type: string
           description: One of the field's `operators`, for example `in` or `is_after`
