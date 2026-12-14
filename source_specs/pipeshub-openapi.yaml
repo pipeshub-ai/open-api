@@ -19838,8 +19838,7 @@ components:
       properties:
         key:
           type: string
-          description: The filter's name, the same as its key in the map. Optional and ignored on save; the map
-            key wins.
+          description: The filter's name, the same as its key in the map
         operator:
           type: string
           description: One of the field's `operators`, for example `in` or `is_after`
