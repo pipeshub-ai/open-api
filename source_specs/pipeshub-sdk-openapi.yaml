@@ -16,7 +16,7 @@ info:
     ## Behaviour common to every route
     App-level middleware runs before any router, so the following applies to every operation below, before authentication, unless an exception is named.
 
-    **Markup filter.** A query value, or any string in a JSON or form-encoded body, that looks like markup is refused with `400 HTTP_BAD_REQUEST`. The message names where the value was, for example `HTML tags, scripts, and XSS content are not allowed in the field "name".` or `... in the query parameter "search".` (a field name that is not a plain identifier path reads `the request`), and says what counted: text in angle brackets such as `<id>` counts as an HTML tag, an encoded script tag counts, or script content such as `onclick=`, `javascript:` or `data:text/html` counts. A string over 100,000 characters is refused as too long instead: `The value of the field "name" is too long: it has more than 100,000 characters, the most a value may have. Please shorten it and try again.` It looks for an HTML tag, a script tag, `<iframe`, `<object`, `<embed` or `<svg` tag, a word starting with `on` followed by `=` (meant for inline event handlers such as `onerror=`, it also catches plain text such as `one=1`), a `javascript:` or `data:text/html` URL, an encoded script tag (`&lt;script`, `%3cscript`), and any string longer than 100,000 characters. A string the filter lets through is rewritten before the route sees it: the filter trims surrounding whitespace, drops a lone `<` together with everything after it (`a < b` arrives as `a`), and escapes `>` as `&gt;`, except in the name of a team, collection, folder or file, or a search for one, that holds no `<`: that `>` is kept. POST and PUT under `/agents/`, `/conversations/`, `/connectors` and `/api-toolsets`, and POST, PUT and PATCH under `/skills`, skip the filter. So does the question of a search: the `query` string of a JSON body sent to `POST /search` or `POST /retrieve` is neither checked nor rewritten, unless it is longer than 100,000 characters. Nor is the `search` of `GET /agents`, which is only compared with names, descriptions and tags. On `POST /mcp`, the same holds for the free-text argument of a chat or search tool call, for the source-text fields of the code tools (`pipeshub_code_search`'s `pattern` and `path`, `pipeshub_code_semantic_search`'s `query`, `pipeshub_code_read`'s `qualified_name` and `file_path`, `pipeshub_code_outline`'s `file_path`), and for each `citations[].quote` of a `pipeshub_show_citations` call, which is text copied from a record (a Slack message's `<!here>` included).
+    **Markup filter.** A query value, or any string in a JSON or form-encoded body, that looks like markup is refused with `400 HTTP_BAD_REQUEST`. The message names where the value was, for example `HTML tags, scripts, and XSS content are not allowed in the field "name".` or `... in the query parameter "search".` (a field name that is not a plain identifier path reads `the request`), and says what counted: text in angle brackets such as `<id>` counts as an HTML tag, an encoded script tag counts, or script content such as `onclick=`, `javascript:` or `data:text/html` counts. A string over 100,000 characters is refused as too long instead: `The value of the field "name" is too long: it has more than 100,000 characters, the most a value may have. Please shorten it and try again.` It looks for an HTML tag, a script tag, `<iframe`, `<object`, `<embed` or `<svg` tag, a word starting with `on` followed by `=` (meant for inline event handlers such as `onerror=`, it also catches plain text such as `one=1`), a `javascript:` or `data:text/html` URL, an encoded script tag (`&lt;script`, `%3cscript`), and any string longer than 100,000 characters. A string the filter lets through is rewritten before the route sees it: the filter trims surrounding whitespace, drops a lone `<` together with everything after it (`a < b` arrives as `a`), and escapes `>` as `&gt;`, except in the name of a team, collection, folder or file, or a search for one, in which every `<` is followed by a space, a digit, `=` or another `<`: that name is kept as typed, without the whitespace around it. In such a name or search a comparison with both `<` and `>`, such as `x <5 & y> 3`, is not read as an HTML tag when a digit or `=` follows every `<`, with or without spaces between. POST and PUT under `/agents/`, `/conversations/`, `/connectors` and `/api-toolsets`, and POST, PUT and PATCH under `/skills`, skip the filter. So does the question of a search: the `query` string of a JSON body sent to `POST /search` or `POST /retrieve` is neither checked nor rewritten, unless it is longer than 100,000 characters. Nor is the `search` of `GET /agents`, which is only compared with names, descriptions and tags. On `POST /mcp`, the same holds for the free-text argument of a chat or search tool call, for the source-text fields of the code tools (`pipeshub_code_search`'s `pattern` and `path`, `pipeshub_code_semantic_search`'s `query`, `pipeshub_code_read`'s `qualified_name` and `file_path`, `pipeshub_code_outline`'s `file_path`), and for each `citations[].quote` of a `pipeshub_show_citations` call, which is text copied from a record (a Slack message's `<!here>` included).
 
     **Body parsers.** `application/json` bodies (up to 10 MB, 5 MB on `/mcp`) and `application/x-www-form-urlencoded` bodies (up to 100 KB and 1000 fields) are parsed for every method. A JSON body that does not parse or whose top level is not an object or an array (a bare string, number, `true`, `false` or `null`), or a body shorter or longer than its `Content-Length`, is answered `400 HTTP_BAD_REQUEST` (`The request body is not valid JSON.`, `The request body does not match its Content-Length.`), a body past these limits `413 HTTP_PAYLOAD_TOO_LARGE`, and an unsupported content encoding or character set `415 HTTP_UNSUPPORTED_MEDIA_TYPE`; a JSON body over 5 MB on `/mcp` gets its `413` as a JSON-RPC error (see `POST /mcp`). Form values arrive as text and the request validators do not convert them, so a number, a boolean or a free-form object sent form-encoded is refused (`400 VALIDATION_ERROR`) or read as a string. A list sent form-encoded is read as a list only when its key repeats, so a single value or an empty list cannot be sent. The form media type is therefore listed only on operations whose body is a flat object of text fields: every value a string (string enums included), with no lists or nested objects.
 
@@ -103,6 +103,7 @@ tags:
     - **Members** see and manage only OAuth apps **they created** (`createdBy`). Other members' apps are hidden (not listed; individual operations return not found).
     - **Org admins** see every OAuth app of their organization (internal and dynamically registered clients excepted), with its creator, and may view, suspend, activate or delete any of them and list or revoke its tokens. An admin may also choose the service account an app's tokens act as (`token-identity`). Changing the app itself (`PUT /oauth-clients/{appId}`, `regenerate-secret`) stays with its creator; an admin gets `404` on someone else's app there, as a member does.
     - **Deleting a user** hands the apps they created to the admin who deleted them, so other people's connections keep working. An app whose own `client_credentials` tokens act as that user (no service account named) is deleted instead, with its tokens.
+    - **Removing or deactivating a user** also replaces the client secret of every app they created that allows `client_credentials`, one bound to a service account included, and revokes its tokens. Whoever manages the app afterwards regenerates the secret to use it again.
 
     **Session only**
     - Every `/oauth-clients/*` route requires the user's interactive session JWT. OAuth access tokens and personal access tokens (`phpat_...`) are rejected with `403`, so a token issued to a client can never register, reconfigure, or revoke clients on its own.
@@ -307,6 +308,8 @@ x-pipeshub-nav:
     - Connector Control
     - Connector OAuth
     - Connector Filters
+    - Custom Source Push
+    - Custom Source Admin
     - OAuth Configuration
   - name: Toolsets
     icon: tool
@@ -465,6 +468,14 @@ components:
         type: string
         format: objectId
   securitySchemes:
+    ingestCredential:
+      type: oauth2
+      description: The credential of one custom source, made by an admin. Its token reaches the push routes of that source and nothing else, and no other token reaches them. It lasts one hour.
+      flows:
+        clientCredentials:
+          tokenUrl: /api/v1/oauth2/token
+          scopes:
+            connector:ingest: Push to one custom source
     bearerAuth:
       type: http
       scheme: bearer
@@ -1895,6 +1906,10 @@ components:
             wrong secret is `401 invalid_client`.
       required:
       - token
+      example:
+        token: <token>
+        client_id: <your client ID>
+        client_secret: <your client secret>
     OAuthIntrospectRequest:
       type: object
       description: |
@@ -1923,6 +1938,10 @@ components:
             (missing or wrong - `401 invalid_client`); a public client sends only `client_id`.
       required:
       - token
+      example:
+        token: <token>
+        client_id: <your client ID>
+        client_secret: <your client secret>
     OAuthIntrospectResponse:
       type: object
       description: |
@@ -6496,7 +6515,7 @@ components:
         roles:
           type: array
           minItems: 1
-          maxItems: 12
+          maxItems: 13
           description: |
             The roles the people may hold on a record, with no repeats. The server trims and
             lower-cases each role before checking it.
@@ -6516,6 +6535,7 @@ components:
             - lead
             - mentioned
             - involved
+            - commenter
         ids:
           type: array
           minItems: 1
@@ -6672,7 +6692,7 @@ components:
             properties:
               roles:
                 type: array
-                maxItems: 12
+                maxItems: 13
                 items:
                   title: AppliedFiltersRole
                   type: string
@@ -6689,6 +6709,7 @@ components:
                   - lead
                   - mentioned
                   - involved
+                  - commenter
               ids:
                 type: array
                 maxItems: 20
@@ -12306,6 +12327,7 @@ components:
           enum:
           - CREATOR
           - ORG
+          - NONE
           - null
           readOnly: true
           description: |
@@ -12447,6 +12469,12 @@ components:
                   - max
                   description: The model's own reasoning effort, read from its stored configuration. It applies only when the chat request sets no `reasoningEffort` and the agent has no `defaultReasoningEffort`. Omitted when nothing valid is stored; `none` is a legacy value that runs as `low`.
                   example: low
+                customReasoningEffort:
+                  title: ModelCustomReasoningEffort
+                  type: string
+                  maxLength: 32
+                  description: The effort the admin typed for this model, sent to the provider as written. It applies like `defaultReasoningEffort` and is returned in its place; never both.
+                  example: xhigh
         usesOrgDefault:
           type: boolean
           description: |
@@ -15420,10 +15448,11 @@ components:
           enum:
           - CREATOR
           - ORG
+          - NONE
           - null
           description: |
             Set when only some people may open the connector: CREATOR its creator,
-            ORG the members of its organization. A member is never listed a limited
+            ORG the members of its organization, NONE nobody. A member is never listed a limited
             connector its limit refuses; an admin sees every one with this field.
         recordsWhenOff:
           type: string
@@ -17643,6 +17672,303 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
+x-ingest-limits:
+  requestBytes: 8388608
+  urgentRequestBytes: 1048576
+  itemsPerRequest: 100
+  grantsPerRequest: 10000
+  inlineBytes: 1048576
+  imgTagsPerText: 5000
+  itemGrants: 1000
+  inlineList: 1000
+  changeEntries: 1000
+  attributeBytes: 65536
+  factsBytes: 65536
+  peoplePerItem: 100
+  linksPerItem: 100
+  requestsInFlight: 4
+  requestsInFlightPerOrg: 8
+  requestsInFlightPerProcess: 16
+  uploadRequestsInFlight: 4
+  readingPlacesPerProcess: 32
+  readingPlacesPerOrg: 4
+  bodySeconds: 30
+  urgentBodySeconds: 5
+  serverSeconds: 38
+  gatewaySeconds: 45
+  clientSeconds: 60
+  unfinishedUploads: 10000
+  unfinishedUploadBytesPerOrg: 53687091200
+  uploadLinkSeconds: 900
+  uploadSeconds: 86400
+  uploadMaxSeconds: 259200
+  idChars: 1200
+  idBytes: 2400
+  titleChars: 1024
+  urlChars: 2048
+  fileNameChars: 255
+  containerLevels: 20
+  jsonLevels: 32
+  jsonContainers: 200000
+  namesPerObject: 256
+  versionAheadMs: 300000
+  pageSize: 100
+x-ingest-codes:
+  request:
+    invalid_request:
+      status: 400
+      retryable: false
+      action: Correct the request; over a limit, send less at once.
+    not_authenticated:
+      status: 401
+      retryable: false
+      action: Get a new token once; if that fails, ask an admin for a new credential.
+    wrong_credential:
+      status: 403
+      retryable: false
+      action: Use the token of this source's push credential.
+    not_found:
+      status: 404
+      retryable: false
+      action: Check the source id and that the credential belongs to it.
+    not_offered:
+      status: 404
+      retryable: false
+      action: Do not call this route; read `capabilities` of `GET /ingest`.
+    body_timeout:
+      status: 408
+      retryable: true
+      action: Send the request again; on a slow line, send less at once.
+    source_paused:
+      status: 409
+      retryable: false
+      action: Wait until an admin resumes the source, then send again.
+    source_deleting:
+      status: 409
+      retryable: false
+      action: 'Stop: the source is being removed.'
+    not_supported_yet:
+      status: 409
+      retryable: false
+      action: 'Do not repeat it: this is not supported yet. Nothing changed.'
+    settings_changed:
+      status: 412
+      retryable: false
+      action: Read the settings again, then save.
+    body_too_large:
+      status: 413
+      retryable: false
+      action: Send less at once; `details` names the limit.
+    unsupported_media_type:
+      status: 415
+      retryable: false
+      action: Send JSON, not compressed.
+    if_match_required:
+      status: 428
+      retryable: false
+      action: Send the `ETag` of the settings you read as `If-Match`.
+    too_many_requests:
+      status: 429
+      retryable: true
+      action: Wait for `Retry-After`, then send the same request.
+    server_busy:
+      status: 503
+      retryable: true
+      action: Wait for `Retry-After`, then send the same request.
+  entry:
+    invalid_entry:
+      retryable: false
+      action: Correct the field that `fieldErrors` names, then send the entry again.
+    duplicate_id:
+      retryable: false
+      action: Send each id once in a request.
+    version_out_of_range:
+      retryable: false
+      action: Send a version no later than now plus 5 minutes, in the same unit as the others.
+    item_deleted:
+      retryable: false
+      action: Leave it deleted, or send it with `restoreOf` to bring it back.
+    stale_version:
+      retryable: false
+      action: 'On an upsert: nothing to do, a newer version is stored. On a delete: the entry is still there and readable; send the delete again with the higher of your version and `details.currentVersion`.'
+    stale_access_version:
+      retryable: false
+      action: Nothing to do if newer permissions are right; otherwise send `access` with a higher `access.version`.
+    version_conflict:
+      retryable: false
+      action: 'Send the entry with a higher version. On a delete: the entry is still there and readable; send the delete again with a higher version.'
+    access_conflict:
+      retryable: false
+      action: Send the permissions with `/items/access`, or the whole entry with its current place.
+    base_version_mismatch:
+      retryable: false
+      action: Send the whole list instead of a change.
+    kind_conflict:
+      retryable: false
+      action: Keep the stored `kind`; it cannot change.
+    has_children:
+      retryable: false
+      action: 'Delete what is under it first, or send `cascade: true`.'
+    too_many_grants:
+      retryable: false
+      action: 'An item or a group holds at most 1,000, and nothing of a change that would pass it is applied: send its removals on their own. For more readers use groups where `capabilities.groups` is true, several if needed, or grant on a container.'
+    too_many_items:
+      retryable: false
+      action: Delete items, or ask an admin to raise the limit.
+    groups_not_supported:
+      retryable: false
+      action: Name people in each grant instead of a group.
+    group_id_retired:
+      retryable: false
+      action: The group was deleted. Send it under a new id, and send the access that named it again with that id.
+    org_grants_not_supported:
+      retryable: false
+      action: Name people instead of the organization.
+    access_required:
+      retryable: false
+      action: 'Send `access` with the entry: it is new, or its place changes.'
+    restore_incomplete:
+      retryable: false
+      action: Send `content` and `access` with `restoreOf` (for a container, `name` and `access`).
+    nothing_to_remove:
+      retryable: false
+      action: Check what is stored with `/status`; the reader is not on this entry.
+    attribute_invalid:
+      retryable: false
+      action: Make the value fit its declared type, or declare the field with `PUT /schema`.
+    content_ref_invalid:
+      retryable: false
+      action: Ask `/uploads` again, then push with the new `contentRef`.
+    content_missing:
+      retryable: false
+      action: Send `content` with a new item; `none` when there is nothing to index.
+    upload_not_found:
+      retryable: false
+      action: Ask `/uploads` again.
+    size_mismatch:
+      retryable: false
+      action: Upload the whole file again, with its exact size.
+    type_not_allowed:
+      retryable: false
+      action: Send a file of a type in `x-ingest-file-types`, or push the item with `none`.
+    file_too_large:
+      retryable: false
+      action: Send a smaller file, or push the item with `none`.
+    not_uploaded:
+      retryable: false
+      action: '`PUT` the file to its link, then call `/uploads/complete` again.'
+    not_supported_yet:
+      retryable: false
+      action: 'Do not repeat it: this is not supported yet. Nothing changed.'
+    text_too_large:
+      retryable: false
+      action: Send the text as a file through `/uploads`.
+    container_not_found:
+      retryable: false
+      action: Send the container first, then this entry again.
+    parent_in_other_container:
+      retryable: false
+      action: Move the parent first, then send this entry again.
+    parent_cycle:
+      retryable: false
+      action: Choose a parent that is not under this entry, then send it again.
+    too_deep:
+      retryable: false
+      action: 'Put the entry higher up: at most 20 levels.'
+    not_processed:
+      retryable: true
+      action: Send the entry again.
+    access_applying:
+      retryable: true
+      action: Wait, then send the entry again.
+    entity_deleting:
+      retryable: true
+      action: Wait for the delete to finish, then send the entry again.
+    too_many_uploads:
+      retryable: true
+      action: Finish or abort uploads, or wait; then ask again.
+  warning:
+    parent_not_defined:
+      action: Send the parent item; the link to it forms then.
+    group_not_defined:
+      action: Send the group. A deleted group needs a new id, and the access that named it has to be sent again.
+    email_pending:
+      action: 'Nothing to do now: the person has no access yet. If you need to send the entry again, it will appear as `resend_needed`.'
+    repeated_large_list:
+      action: Put the list on a container and let the items inherit it.
+x-ingest-reserved-fields:
+- count
+- deleteHold
+- deny
+- grantsRef
+- holdId
+- membersRef
+- orgGrants
+- session
+- syncId
+x-ingest-file-types:
+- pdf
+- docx
+- xlsx
+- csv
+- tsv
+- txt
+- md
+- markdown
+- mdx
+- html
+- htm
+- png
+- jpg
+- jpeg
+- webp
+- svg
+- gif
+- bmp
+- tiff
+- tif
+- epub
+- json
+- yaml
+- yml
+- msg
+- eml
+- xlsm
+- docm
+- dotx
+- potx
+- pptm
+- log
+- cfg
+- py
+- js
+- jsx
+- mjs
+- cjs
+- ts
+- tsx
+- java
+- c
+- h
+- cpp
+- cc
+- cxx
+- hpp
+- hxx
+- cs
+- go
+- rs
+- rb
+- php
+- swift
+- kt
+- kts
+- dart
+- scala
+- groovy
+- lua
+- sh
+- bash
 security:
 - bearerAuth: []
 - oauth2: []
@@ -18462,6 +18788,8 @@ paths:
 
         When modifying `allowedScopes`, the new set must remain a subset of the caller's role-aware scope list (same rule as `GET /oauth-clients/scopes`). The Zod refine on `updateAppSchema` only looks at the body: it refuses `allowedGrantTypes` containing `authorization_code` together with an empty `redirectUris` (`400 VALIDATION_ERROR`), but sending `authorization_code` without `redirectUris` is accepted even when the stored app has no redirect URI.
 
+        **An app acting as a service account** (it allows `client_credentials` and names one): adding a scope, grant type or redirect URI, or widening the knowledge limit, requires an organisation administrator (`403` otherwise). Renaming, describing and removing stay open to its creator.
+
         This endpoint never rotates the client secret — use `POST /oauth-clients/{appId}/regenerate-secret` for that.
       operationId: updateOAuthApp
       security:
@@ -18523,7 +18851,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '403':
-          description: Bearer token is an OAuth access token or personal access token rather than a user session, or the caller is a service account, or the update adds `client_credentials` and the caller is not an organisation administrator, or the app allows `client_credentials` after the update and the update sets a new or different `knowledgeLimit` or adds the grant to an app and keeps a limit on it (`An application that uses client_credentials cannot be given a knowledge limit. ...`; an app that already had the grant keeps its limit unchanged and may remove it with `null`; an update that adds the grant may also remove the limit with `null`). An app the caller did not create is 404, not 403, for an org admin too.
+          description: Bearer token is an OAuth access token or personal access token rather than a user session, or the caller is a service account, or the update adds `client_credentials` and the caller is not an organisation administrator, or it widens an app acting as a service account and the caller is not an administrator, or the app allows `client_credentials` after the update and the update sets a new or different `knowledgeLimit` or adds the grant to an app and keeps a limit on it (`An application that uses client_credentials cannot be given a knowledge limit. ...`; an app that already had the grant keeps its limit unchanged and may remove it with `null`; an update that adds the grant may also remove the limit with `null`). An app the caller did not create is 404, not 403, for an org admin too.
           content:
             application/json:
               schema:
@@ -18640,6 +18968,8 @@ paths:
         Every access and refresh token already issued to the app is revoked in the same call, so tokens obtained with the old secret stop working at once; integrations must obtain new tokens with the new secret. There is no need to call `POST /oauth-clients/{appId}/revoke-all-tokens` as well. If the tokens cannot be revoked, the call fails with `500` and returns no secret. The old secret stays invalid and the app accepts no secret until you regenerate it again, which also retries the revocation.
 
         Creator-only, for org admins too: an admin can view, suspend, activate or delete another person's app, but changing it could redirect the codes of everyone who consents to it or mint tokens that act as its creator. An admin gets `404`, as a member does.
+
+        On an app acting as a service account (it allows `client_credentials` and names one), the creator must also be an organisation administrator (`403` otherwise).
       operationId: regenerateOAuthAppSecret
       security:
       - bearerAuth: []
@@ -18674,7 +19004,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '403':
-          description: Bearer token is an OAuth access token or personal access token rather than a user session, or the caller is a service account. An app the caller did not create is 404, not 403, for an org admin too.
+          description: Bearer token is an OAuth access token or personal access token rather than a user session, or the caller is a service account, or the app acts as a service account and the caller is not an organisation administrator. An app the caller did not create is 404, not 403, for an org admin too.
           content:
             application/json:
               schema:
@@ -34101,7 +34431,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '409':
-          description: An OAuth app with that name already exists
+          description: |-
+            An OAuth app with that name already exists. For a custom source: the file storage in use cannot keep its
+            content (`not_supported_yet`); use S3, Azure Blob Storage or the local disk.
           content:
             application/json:
               schema:
@@ -37472,6 +37804,8 @@ paths:
           `configuration.defaultReasoningEffort` (or, when that is unset, a
           top-level `defaultReasoningEffort`) holds a valid effort. It is left out
           when no default is stored.
+        - `customReasoningEffort` is included in its place when the admin typed an
+          effort of their own for the entry.
         - `locality: local` is included on every model of an entry the admin
           declared local (a model server on this deployment's private network).
           It is left out otherwise.
@@ -37587,6 +37921,11 @@ paths:
                           - max
                           description: 'The model''s own reasoning effort. It applies only when the chat request sets no `reasoningEffort` and the agent has no `defaultReasoningEffort`; a level the user picks always wins. Read from `configuration.defaultReasoningEffort`, falling back to a top-level `defaultReasoningEffort`. Present on every model expanded from the entry, and left out when no default is stored. `none` is a legacy value that runs as `low` (on a `locality: local` model it runs as off).'
                           example: low
+                        customReasoningEffort:
+                          type: string
+                          maxLength: 32
+                          description: The effort the admin typed for this model (`configuration.customReasoningEffort`), sent to the provider as written. It applies like `defaultReasoningEffort` and is returned in its place; never both.
+                          example: xhigh
                         locality:
                           type: string
                           enum:
