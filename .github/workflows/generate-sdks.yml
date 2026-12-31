@@ -71,6 +71,14 @@ jobs:
           # read packages built by Go 1.27+, so "stable" breaks generation.
           go-version: '1.24'
 
+      - name: Set up Node
+        if: matrix.target.lang == 'typescript'
+        uses: actions/setup-node@v4
+        with:
+          # The version the SDK's release.yml uses. The runner's npm 11 drops
+          # lock file entries that the release's npm 10 needs for `npm ci`.
+          node-version: 20
+
       - name: Copy Arazzo tests to SDK .speakeasy
         run: |
           mkdir -p spec-repo/pipeshub-sdk-${{ matrix.target.lang }}/.speakeasy
@@ -87,6 +95,11 @@ jobs:
           speakeasy run -t ${{ matrix.target.lang }}
         env:
           SPEAKEASY_API_KEY: ${{ secrets.SPEAKEASY_API_KEY }}
+
+      - name: The release can install from the lock file
+        if: matrix.target.lang == 'typescript'
+        working-directory: spec-repo/pipeshub-sdk-${{ matrix.target.lang }}
+        run: npm ci --dry-run --ignore-scripts
 
       - name: Inject env var into TypeScript tests
         if: matrix.target.lang == 'typescript'
